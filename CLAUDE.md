@@ -885,7 +885,7 @@ Verificado tela a tela em navegador real (screenshots + comportamento): login co
 
 Trabalho de design mais profundo (escolha tipográfica real, uma passada no Figma, estados vazios) segue como escopo futuro — não avance além dos tokens/padrões estabelecidos sem ser pedido. **Não conte com um componente `Badge`**: ele foi apagado em 2026-08-05 por nunca ter saído de stub vazio; os selos de status hoje são classes de pílula direto no CSS de cada feature.
 
-## Integração com o Elite Vendas (✅ construída em 2026-10-06, migration `0017`; deploy pendente)
+## Integração com o Elite Vendas (✅ construída em 2026-10-06, migration `0017`, deployada em 2026-10-07)
 
 O **Elite Vendas** (`~/Desktop/Elite Sales`, repositório próprio) é o sistema de vendas de uniformes do Colégio Elite, feito para a Kavi com a mesma stack deste. Na Fase 6 de lá, uma venda com peças **a encomendar** vira pedido aqui por um botão ("Enviar encomenda ao TexFlow"), sem ninguém digitar de novo. O plano completo está em `docs/plano-fase-6.md` daquele repositório.
 
@@ -929,7 +929,7 @@ O **Elite Vendas** (`~/Desktop/Elite Sales`, repositório próprio) é o sistema
 
 Os pedidos e clientes de teste foram apagados do banco local.
 
-**Deploy (pendente, antes do Elite):**
+**Deploy (✅ feito em 2026-10-07, antes do Elite):** o token de produção é novo, diferente do local, e só existe nas variáveis do Railway (aqui e no backend do Elite). Conferido pela rota nova: etapas com o token, 401 sem ele. Passos:
 1. migration `0017` pelo `DATABASE_PUBLIC_URL`;
 2. `railway up backend --path-as-root --service backend`;
 3. variável `ELITE_SERVICE_TOKEN` no serviço backend, valor novo e só de produção. Lembre que `railway restart` **não** pega variável nova: só um `railway up` pega.
