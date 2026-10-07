@@ -885,6 +885,59 @@ Verificado tela a tela em navegador real (screenshots + comportamento): login co
 
 Trabalho de design mais profundo (escolha tipográfica real, uma passada no Figma, estados vazios) segue como escopo futuro — não avance além dos tokens/padrões estabelecidos sem ser pedido. **Não conte com um componente `Badge`**: ele foi apagado em 2026-08-05 por nunca ter saído de stub vazio; os selos de status hoje são classes de pílula direto no CSS de cada feature.
 
+## Integração com o Elite Vendas (✅ construída em 2026-10-06, migration `0017`; deploy pendente)
+
+O **Elite Vendas** (`~/Desktop/Elite Sales`, repositório próprio) é o sistema de vendas de uniformes do Colégio Elite, feito para a Kavi com a mesma stack deste. Na Fase 6 de lá, uma venda com peças **a encomendar** vira pedido aqui por um botão ("Enviar encomenda ao TexFlow"), sem ninguém digitar de novo. O plano completo está em `docs/plano-fase-6.md` daquele repositório.
+
+**Decisões do Pablo (06/10/2026):**
+- cada responsável vira **cliente aqui, achado ou criado pelo CPF**;
+- o pedido **nasce finalizado e direto em `producao`**, sem Venda e sem Design, porque uniforme é peça conhecida;
+- **um pedido por envio do Elite**;
+- as etapas de cada peça vêm do catálogo do Elite (Corte → Silk → Costura; moletom e Vestido Polo com Bordado), e as `auto_add` daqui entram sozinhas.
+
+**Rotas**, em `routes/integrations.js`:
+- montadas em `app.js` **antes** do `requireAuth`, porque quem chama é outro servidor, não uma pessoa logada;
+- protegidas por **token de serviço**: `middleware/requireServiceToken.js`, `Authorization: Bearer <ELITE_SERVICE_TOKEN>`. A comparação usa `crypto.timingSafeEqual`, que leva o mesmo tempo acertando ou errando, para o tempo de resposta não revelar o token. Sem a variável configurada, responde **503**; com o token errado, **401**.
+
+1. **`GET /integrations/elite/operations`:** `[{ name, phase, autoAdd }]`. O catálogo do Elite oferece essas etapas como opções, e não como texto livre.
+2. **`POST /integrations/elite/orders`:**
+   - **Corpo:** `{ externalRef, client: { personName, document, phone, email }, deadline, products: [{ type, model, sizes, operations, observations }] }`.
+   - **Validação (400):** documento com 11 ou 14 dígitos, grade válida (`normalizeSizes`) e etapas que existem no catálogo. Etapa inexistente → `Etapa(s) que não existem no TexFlow: …`.
+   - **Tudo numa transação:**
+     - acha o cliente comparando **só os dígitos** (`regexp_replace(document,'\D','','g')`), porque aqui o documento é guardado com máscara; ou cria o cliente com o CPF formatado;
+     - cria o pedido com `insertOrder` e passa para `is_draft = false`, `stage = 'producao'`;
+     - cria cada produto com `design_status NULL`, as etapas pedidas + `auto_add`, a grade e a quantidade;
+     - recalcula o total.
+   - **Eventos** com o usuário `'Elite Vendas'` (`order_created`, `order_finalized`, `order_stage_changed`, `product_created`). A linha do tempo mostra a origem.
+   - **Resposta 201:** `{ orderId, orderNumber, products: [{ id, type }] }`, com os produtos na ordem do envio. O Elite usa essa ordem para guardar o id de cada produto daqui.
+
+**Idempotência** (o mesmo envio repetido não cria nada novo):
+- `orders.external_ref TEXT UNIQUE` (migration `0017`). O valor é `elite-envio-<id do envio>`. Os pedidos feitos pela tela ficam com NULL, e o UNIQUE do Postgres aceita vários NULL.
+- Se o `externalRef` já existe, a rota devolve **200 com o mesmo pedido**. É isso que torna seguro o "Reenviar" do Elite quando a resposta se perdeu na rede.
+- Dois envios iguais ao mesmo tempo: o segundo bate no UNIQUE (`23505`) e também recebe o pedido existente.
+
+**Refatoração que veio junto:** a criação do pedido (placeholder `'pendente'` → `order_number` `PED-AAAA-NNNN` → evento `order_created`) saiu do `POST /orders` para **`insertOrder(client, { clientId, deadline, externalRef, user })`** em `db/ordersQueries.js`. A tela e a integração usam a mesma função, para o número do pedido não ter duas regras. O `POST /orders` foi verificado depois da mudança: continua criando o rascunho em `venda`.
+
+**Ordem das etapas:** Bordado, Silk, DTF e Costura têm o **mesmo** `sequence_position` (2), então a ordem gravada no pedido é a ordem em que o Elite manda. Por isso o catálogo do Elite não reordena as etapas pela lista daqui, que nesse empate sai em ordem alfabética.
+
+**Verificado localmente (06–07/10/2026)**, com o Elite na 3334 e este na 3333:
+- envio cria o pedido em `producao` com grade e etapas certas;
+- reenvio devolve o mesmo pedido;
+- token errado → 401;
+- etapa e CPF inválidos → 400;
+- CPF sem máscara acha o cliente que já existe.
+
+Os pedidos e clientes de teste foram apagados do banco local.
+
+**Deploy (pendente, antes do Elite):**
+1. migration `0017` pelo `DATABASE_PUBLIC_URL`;
+2. `railway up backend --path-as-root --service backend`;
+3. variável `ELITE_SERVICE_TOKEN` no serviço backend, valor novo e só de produção. Lembre que `railway restart` **não** pega variável nova: só um `railway up` pega.
+
+É compatível com o que já roda, porque só acrescenta uma coluna e uma rota. O front não muda.
+
+**Fora desta entrega:** avisar o Elite quando o pedido ficar pronto. O `external_ref` e o id do produto daqui já ficam guardados dos dois lados, então dá para fazer depois.
+
 ## Development philosophy
 
 These principles were explicitly agreed on with the user and should guide new work, not just the existing code:

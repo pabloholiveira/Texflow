@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { pool } from '../db/pool.js'
 import { withTransaction } from '../db/withTransaction.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
-import { fetchOrders, mapOrder, toNumber, ORDER_STAGES } from '../db/ordersQueries.js'
+import { fetchOrders, mapOrder, toNumber, ORDER_STAGES, insertOrder } from '../db/ordersQueries.js'
 import { logEvent, fetchOrderEvents } from '../db/eventsQueries.js'
 import { requireRole } from '../middleware/requireRole.js'
 import { SALES_ROLES } from '../auth/permissions.js'
@@ -31,34 +31,9 @@ router.post(
   asyncHandler(async (req, res) => {
     const { clientId = null, deadline = null } = req.body
 
-    // order_number precisa existir e ser único desde o INSERT, mas só
-    // conseguimos calcular o valor final ("PED-2026-0007") depois de saber
-    // o id gerado — por isso: insere com um placeholder, pega o id via
-    // RETURNING, e só então faz o UPDATE com o número real, tudo na mesma
-    // transação (client.release() só acontece depois do COMMIT).
-    const order = await withTransaction(async (client) => {
-      const inserted = await client.query(
-        `INSERT INTO orders (order_number, client_id, deadline)
-         VALUES ($1, $2, $3) RETURNING id, created_at`,
-        ['pendente', clientId, deadline]
-      )
-      const { id, created_at } = inserted.rows[0]
-      const orderNumber = `PED-${created_at.getFullYear()}-${String(id).padStart(4, '0')}`
-
-      const updated = await client.query(
-        'UPDATE orders SET order_number = $1 WHERE id = $2 RETURNING *',
-        [orderNumber, id]
-      )
-
-      await logEvent(client, {
-        orderId: id,
-        type: 'order_created',
-        payload: { orderNumber },
-        user: req.user.username,
-      })
-
-      return updated.rows[0]
-    })
+    const order = await withTransaction((client) =>
+      insertOrder(client, { clientId, deadline, user: req.user.username })
+    )
 
     res.status(201).json(mapOrder(order, []))
   })

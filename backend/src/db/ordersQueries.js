@@ -1,3 +1,4 @@
+import { logEvent } from './eventsQueries.js'
 import { pool } from './pool.js'
 import { SIZES } from '../data/sizes.js'
 
@@ -47,6 +48,39 @@ export async function findBlockingSteps(db, productId, stepPosition) {
 // Postgres NUMERIC volta do node-pg como string (evita perda de precisão
 // por padrão) — sem essa conversão o front receberia "28.00" em vez de 28.
 // Ver Funcionalidades comerciais (item 1) no CLAUDE.md.
+// Cria o pedido (rascunho, estágio 'venda') e o número visível. Extraído de
+// POST /orders para a integração com o Elite Vendas (routes/integrations.js)
+// criar pedidos pelo mesmo caminho.
+//
+// order_number precisa existir e ser único desde o INSERT, mas só
+// conseguimos calcular o valor final ("PED-2026-0007") depois de saber o id
+// gerado — por isso: insere com um placeholder, pega o id via RETURNING, e só
+// então faz o UPDATE com o número real, tudo na mesma transação de quem chama
+// (`client`). `externalRef` (migration 0017) só vem da integração.
+export async function insertOrder(client, { clientId = null, deadline = null, externalRef = null, user }) {
+  const inserted = await client.query(
+    `INSERT INTO orders (order_number, client_id, deadline, external_ref)
+     VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
+    ['pendente', clientId, deadline, externalRef]
+  )
+  const { id, created_at } = inserted.rows[0]
+  const orderNumber = `PED-${created_at.getFullYear()}-${String(id).padStart(4, '0')}`
+
+  const updated = await client.query('UPDATE orders SET order_number = $1 WHERE id = $2 RETURNING *', [
+    orderNumber,
+    id,
+  ])
+
+  await logEvent(client, {
+    orderId: id,
+    type: 'order_created',
+    payload: { orderNumber },
+    user,
+  })
+
+  return updated.rows[0]
+}
+
 export function toNumber(value) {
   return value === null ? null : Number(value)
 }

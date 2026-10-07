@@ -14,6 +14,7 @@ import reportsRouter from './routes/reports.js'
 import financeRouter from './routes/finance.js'
 import settingsRouter from './routes/settings.js'
 import usersRouter from './routes/users.js'
+import integrationsRouter from './routes/integrations.js'
 import { requireAuth } from './middleware/requireAuth.js'
 
 export function createApp() {
@@ -35,6 +36,9 @@ export function createApp() {
   // conseguiria logar). Tudo que vem depois do requireAuth abaixo passa a
   // exigir um Bearer token válido.
   app.use('/auth', authRouter)
+  // Integrações entre sistemas (Elite Vendas): protegidas por token de
+  // serviço, não por login — por isso vêm antes do requireAuth.
+  app.use('/integrations', integrationsRouter)
   app.use(requireAuth)
 
   // Path mais específico primeiro, mesma regra já seguida nas rotas do
