@@ -936,6 +936,8 @@ Os pedidos e clientes de teste foram apagados do banco local.
 
 É compatível com o que já roda, porque só acrescenta uma coluna e uma rota. O front não muda.
 
+**Teste real (2026-10-07, com o Pablo):** o PED-2026-0054 chegou do Elite em `producao`, com cliente, grade e etapas certas. Depois de cancelado pela tela, foi **apagado do banco de produção** junto com o cliente de teste, com o ok do Pablo: não há botão de excluir pedido nem cliente. Por isso o próximo pedido pula um número.
+
 **Fora desta entrega:** avisar o Elite quando o pedido ficar pronto. O `external_ref` e o id do produto daqui já ficam guardados dos dois lados, então dá para fazer depois.
 
 ## Development philosophy
