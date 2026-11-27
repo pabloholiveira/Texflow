@@ -961,7 +961,7 @@ O **Kavi Vendas** (`~/Projetos/kavi-vendas`, repositório próprio) é a cópia 
 - token do Kavi: 200 em `/kavi/operations`, 401 em `/elite/operations`; token do Elite: o contrário;
 - a venda 000001 do Kavi virou o PED-2026-0119 em `producao`, com o cliente achado/criado pelo CPF, tipo, modelo, grade, etapas + `auto_add` e os eventos assinados por "Kavi Vendas" (`trigger: 'kavi'`).
 
-**Deploy (✅ 27/11/2026, sem migration):** commit e push, `KAVI_SERVICE_TOKEN` novo e só de produção (o mesmo valor está em `TEXFLOW_SERVICE_TOKEN` no backend do Kavi Vendas, e em nenhum arquivo), depois `railway up backend --path-as-root --service backend`. A rota nova (200 em `/integrations/kavi/operations` com o token do Kavi) provou a troca de versão. Conferido: cada token é recusado (401) nas rotas do outro, e o Elite seguiu com 200 nas dele. Nenhum pedido de teste foi criado em produção. Os pedidos de teste locais (PED-2026-0119 e 0120, do "Cliente Teste") continuam no banco local.
+**Deploy (✅ 27/11/2026, sem migration):** commit e push, `KAVI_SERVICE_TOKEN` novo e só de produção (o mesmo valor está em `TEXFLOW_SERVICE_TOKEN` no backend do Kavi Vendas, e em nenhum arquivo), depois `railway up backend --path-as-root --service backend`. A rota nova (200 em `/integrations/kavi/operations` com o token do Kavi) provou a troca de versão. Conferido: cada token é recusado (401) nas rotas do outro, e o Elite seguiu com 200 nas dele. Nenhum pedido de teste foi criado em produção. Os pedidos de teste locais (PED-2026-0119 e 0120) e o "Cliente Teste" foram apagados do banco local depois, a pedido do Pablo (27/11/2026).
 
 ## Development philosophy
 
