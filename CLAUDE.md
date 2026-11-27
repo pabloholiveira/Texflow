@@ -940,6 +940,27 @@ Os pedidos e clientes de teste foram apagados do banco local.
 
 **Fora desta entrega:** avisar o Elite quando o pedido ficar pronto. O `external_ref` e o id do produto daqui já ficam guardados dos dois lados, então dá para fazer depois.
 
+## Integração com o Kavi Vendas (27/11/2026, sem migration)
+
+O **Kavi Vendas** (`~/Projetos/kavi-vendas`, repositório próprio) é a cópia do Elite Vendas para **as outras escolas** da Kavi (várias escolas num sistema só, com cores nos produtos). Ele manda encomendas para cá **pelo mesmo código** da integração do Elite.
+
+**Como ficou `routes/integrations.js`:**
+- as rotas viraram uma "fábrica" por origem, `sourceRouter(source)`, montada uma vez por sistema em `SOURCES`:
+  - `elite`: `/integrations/elite/*`, token `ELITE_SERVICE_TOKEN`, autor `'Elite Vendas'`, `trigger: 'elite'`;
+  - `kavi`: `/integrations/kavi/*`, token `KAVI_SERVICE_TOKEN`, autor `'Kavi Vendas'`, `trigger: 'kavi'`;
+- **um token por sistema** (decisão do Pablo): dá para trocar ou cortar o acesso de um sem derrubar o outro. O token de um é recusado (401) nas rotas do outro;
+- as URLs, o corpo e as respostas do Elite **não mudaram**: o Elite não precisou de deploy;
+- sistema novo de vendas = uma linha a mais em `SOURCES` (e a variável do token).
+
+**O que chega do Kavi:**
+- `externalRef` = `kavi-envio-<id>`. Prefixo diferente do Elite, então o UNIQUE de `orders.external_ref` nunca confunde os dois;
+- **um produto por produto + escola + cor** de lá: `type` = "Shorts Saia Vermelho" (a cor vai no tipo) e `model` = "Uniforme <escola>";
+- observações "Venda Kavi Nº 000001 · Aluno: …".
+
+**Verificado localmente (27/11/2026)**, com o Kavi na 3335 e este na 3333:
+- token do Kavi: 200 em `/kavi/operations`, 401 em `/elite/operations`; token do Elite: o contrário;
+- a venda 000001 do Kavi virou o PED-2026-0119 em `producao`, com o cliente achado/criado pelo CPF, tipo, modelo, grade, etapas + `auto_add` e os eventos assinados por "Kavi Vendas" (`trigger: 'kavi'`).
+
 ## Development philosophy
 
 These principles were explicitly agreed on with the user and should guide new work, not just the existing code:

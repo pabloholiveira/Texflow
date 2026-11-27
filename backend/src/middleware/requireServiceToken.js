@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'crypto'
 
-// Portão das rotas de integração entre sistemas (hoje só o Elite Vendas —
-// routes/integrations.js). Não é login de pessoa: o outro servidor manda
+// Portão das rotas de integração entre sistemas (Elite Vendas e Kavi Vendas,
+// cada um com o seu token — routes/integrations.js). Não é login de pessoa: o outro servidor manda
 // `Authorization: Bearer <token>` com um segredo combinado, guardado na
 // variável de ambiente indicada (nunca no código).
 //

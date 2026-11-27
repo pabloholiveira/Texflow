@@ -36,7 +36,7 @@ export function createApp() {
   // conseguiria logar). Tudo que vem depois do requireAuth abaixo passa a
   // exigir um Bearer token válido.
   app.use('/auth', authRouter)
-  // Integrações entre sistemas (Elite Vendas): protegidas por token de
+  // Integrações entre sistemas (Elite Vendas e Kavi Vendas): protegidas por token de
   // serviço, não por login — por isso vêm antes do requireAuth.
   app.use('/integrations', integrationsRouter)
   app.use(requireAuth)

@@ -13,12 +13,17 @@ import {
 import { logEvent } from '../db/eventsQueries.js'
 import { normalizeSizes } from '../data/sizes.js'
 
-// Integração com o Elite Vendas (sistema de vendas de uniformes do Colégio
-// Elite, repositório separado — Fase 6 de lá). Quando uma venda tem peças a
-// encomendar, o Elite manda o pedido para cá sem ninguém digitar de novo.
+// Integração com os sistemas de vendas da Kavi (repositórios separados):
+// - Elite Vendas (Colégio Elite), em /integrations/elite/*;
+// - Kavi Vendas (as outras escolas, 27/11/2026), em /integrations/kavi/*.
+// Quando uma venda tem peças a encomendar, o sistema de vendas manda o
+// pedido para cá sem ninguém digitar de novo.
 //
 // Montado em app.js ANTES do requireAuth: quem chama é outro servidor, não
-// uma pessoa logada. A proteção é o token de serviço (ELITE_SERVICE_TOKEN).
+// uma pessoa logada. A proteção é o token de serviço, UM POR SISTEMA
+// (ELITE_SERVICE_TOKEN, KAVI_SERVICE_TOKEN): dá para trocar ou cortar o
+// acesso de um sem derrubar o outro. As duas origens usam o MESMO código
+// (sourceRouter); só mudam o token, o autor dos eventos e o `trigger`.
 //
 // Decisões do Pablo (06/10/2026):
 // - cada responsável vira cliente aqui, achado ou criado pelo CPF;
@@ -26,12 +31,14 @@ import { normalizeSizes } from '../data/sizes.js'
 //   conhecida: sem Venda e sem Design);
 // - um pedido por venda do Elite; as etapas de cada peça vêm de lá
 //   (configuradas no catálogo do Elite) + as automáticas daqui.
-const router = Router()
-router.use(requireServiceToken('ELITE_SERVICE_TOKEN'))
-
-// Quem aparece como autor nos eventos (a linha do tempo do pedido mostra a
-// origem).
-const INTEGRATION_USER = 'Elite Vendas'
+// `user`: quem aparece como autor nos eventos (a linha do tempo do pedido
+// mostra a origem). As referências externas também são diferentes por
+// sistema ("elite-envio-7", "kavi-envio-7"), então o UNIQUE de
+// orders.external_ref nunca confunde um com o outro.
+const SOURCES = {
+  elite: { envName: 'ELITE_SERVICE_TOKEN', user: 'Elite Vendas', trigger: 'elite' },
+  kavi: { envName: 'KAVI_SERVICE_TOKEN', user: 'Kavi Vendas', trigger: 'kavi' },
+}
 
 const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '')
 
@@ -99,7 +106,7 @@ function validate(body, catalog) {
   }
 }
 
-// Resposta: só o que o Elite precisa guardar (número do pedido e o id de
+// Resposta: só o que o sistema de vendas precisa guardar (número do pedido e o id de
 // cada produto, na mesma ordem em que vieram).
 async function describeOrder(db, orderId) {
   const { rows } = await db.query('SELECT id, order_number FROM orders WHERE id = $1', [orderId])
@@ -126,102 +133,113 @@ async function findOrCreateClient(db, client) {
   return created.rows[0].id
 }
 
-router.get(
-  '/elite/operations',
-  asyncHandler(async (req, res) => {
-    const { rows } = await pool.query(
-      'SELECT name, phase, auto_add FROM operations ORDER BY sequence_position NULLS LAST, name'
-    )
-    res.json(rows.map((row) => ({ name: row.name, phase: row.phase, autoAdd: row.auto_add })))
-  })
-)
+// As rotas de uma origem, atrás do token dela.
+function sourceRouter(source) {
+  const router = Router()
+  router.use(requireServiceToken(source.envName))
 
-router.post(
-  '/elite/orders',
-  asyncHandler(async (req, res) => {
-    const { rows: catalogRows } = await pool.query('SELECT name FROM operations')
-    let input
-    try {
-      input = validate(req.body, catalogRows.map((row) => row.name))
-    } catch (err) {
-      if (err instanceof BadRequest) return res.status(400).json({ error: err.message })
-      throw err
-    }
+  router.get(
+    '/operations',
+    asyncHandler(async (req, res) => {
+      const { rows } = await pool.query(
+        'SELECT name, phase, auto_add FROM operations ORDER BY sequence_position NULLS LAST, name'
+      )
+      res.json(rows.map((row) => ({ name: row.name, phase: row.phase, autoAdd: row.auto_add })))
+    })
+  )
 
-    // Já recebido? Devolve o mesmo pedido (200) — reenvio seguro.
-    const existing = await pool.query('SELECT id FROM orders WHERE external_ref = $1', [input.externalRef])
-    if (existing.rows[0]) return res.json(await describeOrder(pool, existing.rows[0].id))
+  router.post(
+    '/orders',
+    asyncHandler(async (req, res) => {
+      const { rows: catalogRows } = await pool.query('SELECT name FROM operations')
+      let input
+      try {
+        input = validate(req.body, catalogRows.map((row) => row.name))
+      } catch (err) {
+        if (err instanceof BadRequest) return res.status(400).json({ error: err.message })
+        throw err
+      }
 
-    let orderId
-    try {
-      orderId = await withTransaction(async (client) => {
-        const clientId = await findOrCreateClient(client, input.client)
-        const order = await insertOrder(client, {
-          clientId,
-          deadline: input.deadline,
-          externalRef: input.externalRef,
-          user: INTEGRATION_USER,
-        })
+      // Já recebido? Devolve o mesmo pedido (200) — reenvio seguro.
+      const existing = await pool.query('SELECT id FROM orders WHERE external_ref = $1', [input.externalRef])
+      if (existing.rows[0]) return res.json(await describeOrder(pool, existing.rows[0].id))
 
-        // Mesmo caminho da tela (finalizar + avançar), só que de uma vez: os
-        // eventos ficam iguais aos de um pedido comum, e os relatórios
-        // (tempo por etapa, prazo real) tratam este pedido como qualquer
-        // outro.
-        await client.query(
-          "UPDATE orders SET is_draft = false, stage = 'producao', updated_at = now() WHERE id = $1",
-          [order.id]
-        )
-        await logEvent(client, { orderId: order.id, type: 'order_finalized', user: INTEGRATION_USER })
-        await logEvent(client, {
-          orderId: order.id,
-          type: 'order_stage_changed',
-          payload: { from: 'venda', to: 'producao', direction: 'forward', trigger: 'elite' },
-          user: INTEGRATION_USER,
-        })
+      let orderId
+      try {
+        orderId = await withTransaction(async (client) => {
+          const clientId = await findOrCreateClient(client, input.client)
+          const order = await insertOrder(client, {
+            clientId,
+            deadline: input.deadline,
+            externalRef: input.externalRef,
+            user: source.user,
+          })
 
-        const autoAdd = await getAutoAddOperationNames(client)
-        for (const product of input.products) {
-          const quantity = product.sizes.reduce((sum, entry) => sum + entry.quantity, 0)
-          // design_status NULL: uniforme do Elite não passa pelo Design.
-          const { rows } = await client.query(
-            `INSERT INTO products (order_id, type, model, quantity, observations, design_status)
-             VALUES ($1, $2, $3, $4, $5, NULL) RETURNING id`,
-            [order.id, product.type, product.model, quantity, product.observations]
+          // Mesmo caminho da tela (finalizar + avançar), só que de uma vez: os
+          // eventos ficam iguais aos de um pedido comum, e os relatórios
+          // (tempo por etapa, prazo real) tratam este pedido como qualquer
+          // outro.
+          await client.query(
+            "UPDATE orders SET is_draft = false, stage = 'producao', updated_at = now() WHERE id = $1",
+            [order.id]
           )
-          const productId = rows[0].id
+          await logEvent(client, { orderId: order.id, type: 'order_finalized', user: source.user })
           await logEvent(client, {
             orderId: order.id,
-            productId,
-            type: 'product_created',
-            payload: { type: product.type, model: product.model, quantity, sizes: product.sizes, operations: product.operations },
-            user: INTEGRATION_USER,
+            type: 'order_stage_changed',
+            payload: { from: 'venda', to: 'producao', direction: 'forward', trigger: source.trigger },
+            user: source.user,
           })
-          // Etapas pedidas + as automáticas (Revisão/Finalização, Embalagem),
-          // igual a POST /orders/:id/products.
-          for (const step of [...new Set([...product.operations, ...autoAdd])]) {
-            await client.query(
-              'INSERT INTO product_workflow_steps (product_id, step_name, status) VALUES ($1, $2, $3)',
-              [productId, step, 'pending']
-            )
-          }
-          await saveProductSizes(client, productId, product.sizes)
-          await recalculateProductQuantity(client, productId)
-        }
-        await recalculateOrderTotal(client, order.id)
-        return order.id
-      })
-    } catch (err) {
-      // Dois envios iguais ao mesmo tempo: o segundo bate no UNIQUE do
-      // external_ref. Devolve o pedido que o primeiro criou.
-      if (err.code === '23505') {
-        const again = await pool.query('SELECT id FROM orders WHERE external_ref = $1', [input.externalRef])
-        if (again.rows[0]) return res.json(await describeOrder(pool, again.rows[0].id))
-      }
-      throw err
-    }
 
-    res.status(201).json(await describeOrder(pool, orderId))
-  })
-)
+          const autoAdd = await getAutoAddOperationNames(client)
+          for (const product of input.products) {
+            const quantity = product.sizes.reduce((sum, entry) => sum + entry.quantity, 0)
+            // design_status NULL: uniforme não passa pelo Design.
+            const { rows } = await client.query(
+              `INSERT INTO products (order_id, type, model, quantity, observations, design_status)
+               VALUES ($1, $2, $3, $4, $5, NULL) RETURNING id`,
+              [order.id, product.type, product.model, quantity, product.observations]
+            )
+            const productId = rows[0].id
+            await logEvent(client, {
+              orderId: order.id,
+              productId,
+              type: 'product_created',
+              payload: { type: product.type, model: product.model, quantity, sizes: product.sizes, operations: product.operations },
+              user: source.user,
+            })
+            // Etapas pedidas + as automáticas (Revisão/Finalização, Embalagem),
+            // igual a POST /orders/:id/products.
+            for (const step of [...new Set([...product.operations, ...autoAdd])]) {
+              await client.query(
+                'INSERT INTO product_workflow_steps (product_id, step_name, status) VALUES ($1, $2, $3)',
+                [productId, step, 'pending']
+              )
+            }
+            await saveProductSizes(client, productId, product.sizes)
+            await recalculateProductQuantity(client, productId)
+          }
+          await recalculateOrderTotal(client, order.id)
+          return order.id
+        })
+      } catch (err) {
+        // Dois envios iguais ao mesmo tempo: o segundo bate no UNIQUE do
+        // external_ref. Devolve o pedido que o primeiro criou.
+        if (err.code === '23505') {
+          const again = await pool.query('SELECT id FROM orders WHERE external_ref = $1', [input.externalRef])
+          if (again.rows[0]) return res.json(await describeOrder(pool, again.rows[0].id))
+        }
+        throw err
+      }
+
+      res.status(201).json(await describeOrder(pool, orderId))
+    })
+  )
+
+  return router
+}
+
+const router = Router()
+for (const [path, source] of Object.entries(SOURCES)) router.use(`/${path}`, sourceRouter(source))
 
 export default router
